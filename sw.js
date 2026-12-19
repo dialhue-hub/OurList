@@ -1,9 +1,9 @@
 // Service worker: la app funciona sin conexión.
 const PREFIX = 'ourlist:' + self.registration.scope + ':';
-const VERSION = PREFIX + 'v1';
+const VERSION = PREFIX + 'v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
-  'js/app.js', 'js/store.js', 'js/templates.js', 'js/music.js', 'js/places.js',
+  'js/app.js', 'js/config.js', 'js/store.js', 'js/templates.js', 'js/music.js', 'js/places.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'icons/test-192.png', 'icons/test-512.png', 'icons/test-apple.png'
 ];

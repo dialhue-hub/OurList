@@ -37,3 +37,10 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 - `test` = https://github.com/dialhue-hub/OurListTest (solo pruebas) → https://dialhue-hub.github.io/OurListTest/
 - Se trabaja en la rama `dev` y se sube a `test` (`git push test dev:main`). Cuando se aprueba: `git checkout main && git merge dev && git push origin main`.
 - La versión de pruebas se detecta por la ruta (contiene "test") o por localhost: usa otras claves de datos, otro caché, ícono azul, nombre "Our List (pruebas)" y franja de aviso. Todas las páginas de `*.github.io` comparten el almacenamiento del navegador, por eso la separación va en el código.
+
+## v0.2
+- **Identidad:** cada persona se registra sola en su teléfono y recibe un ID único que no cambia (sin selector de usuario). Un cuaderno admite dos personas; una tercera no puede registrarse. Si se cambia de teléfono, se recupera la identidad desde la pantalla "ya tiene dos personas".
+- **Post-it:** cada quien ve solo la nota de la otra persona; la suya se edita desde el botón de Inicio.
+- **Lugares:** con clave de Google Maps, búsqueda con Places API (New) y fotos. Sin clave, OpenStreetMap (Nominatim + Photon), enlaces largos de Google Maps o coordenadas, o solo el nombre.
+- **Clave de Google Maps:** va en `js/config.js` (`GOOGLE_API_KEY`). Es pública por diseño; se protege en Google Cloud con restricción por dominio (`https://dialhue-hub.github.io/*`) y limitada a Places API (New). Para pruebas locales también se lee de `localStorage['ourlist.gkey']`.
+- Las fotos no se guardan: se guarda el `place.id` y los nombres de foto se cachean 24 h (política de Google).

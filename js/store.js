@@ -1,25 +1,30 @@
 // Estado y persistencia. Hoy vive en localStorage (offline).
 // La sincronización con Google Drive se enganchará a `subscribe` + `mergeRemote`.
-import { DEFAULT_LISTS } from './templates.js';
+import { DEFAULT_LISTS, COLORS } from './templates.js';
 
-// Entorno: la versión de pruebas (repo OurList-test o localhost) usa claves propias,
+// Entorno: la versión de pruebas (ruta con "test" o localhost) usa claves propias,
 // porque todas las páginas de *.github.io comparten el mismo almacenamiento del navegador.
 export const IS_TEST = /test/i.test(location.pathname) || ['localhost', '127.0.0.1'].includes(location.hostname);
 const KEY = IS_TEST ? 'ourlist.test.v1' : 'cuaderno.v1';
 const ME_KEY = IS_TEST ? 'ourlist.test.me' : 'cuaderno.me';
+const EXTRA_KEYS = ['ourlist.photos'];
 
-export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 const now = () => new Date().toISOString();
 
 const fresh = () => ({
-  v: 1, profiles: null, lists: structuredClone(DEFAULT_LISTS),
+  v: 1, profiles: {}, lists: structuredClone(DEFAULT_LISTS),
   items: {}, notes: {}, updated: now()
 });
 
-export let state = (() => {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v) return s; } catch {}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && s.v) { s.profiles = s.profiles || {}; s.notes = s.notes || {}; s.items = s.items || {}; return s; }
+  } catch {}
   return fresh();
-})();
+}
+export let state = load();
 
 const subs = new Set();
 export const subscribe = f => (subs.add(f), () => subs.delete(f));
@@ -31,15 +36,42 @@ function commit() {
   emit();
 }
 
-// ---- Quién soy en este dispositivo ----
-export const me = () => localStorage.getItem(ME_KEY);
-export const other = () => (me() === 'a' ? 'b' : 'a');
-export const setMe = slot => { localStorage.setItem(ME_KEY, slot); emit(); };
+/* ---------------- Identidad ----------------
+   Cada persona se registra sola en su propio teléfono. Se le asigna un ID único que se
+   guarda en el dispositivo y ya no cambia. Un cuaderno admite exactamente dos personas. */
+export const profileIds = () =>
+  Object.keys(state.profiles).sort((a, b) => (state.profiles[a].joined || '').localeCompare(state.profiles[b].joined || ''));
+export const me = () => {
+  const id = localStorage.getItem(ME_KEY);
+  return id && state.profiles[id] ? id : null;
+};
+export const other = () => profileIds().find(id => id !== me()) || null;
+export const isFull = () => profileIds().length >= 2;
+export const takenColors = () => Object.entries(state.profiles).filter(([id]) => id !== me()).map(([, p]) => p.color);
 
-// ---- Perfiles ----
-export function setProfiles(p) { state.profiles = p; commit(); }
+export function register({ name, color }) {
+  if (me()) return me();
+  if (isFull()) throw new Error('full');
+  const id = localStorage.getItem(ME_KEY) || uid();
+  state.profiles[id] = { name, color, joined: now(), updated: now() };
+  localStorage.setItem(ME_KEY, id);
+  commit();
+  return id;
+}
+// Solo para recuperar la identidad en un teléfono nuevo cuando ya hay dos personas registradas.
+export function claim(id) {
+  if (!state.profiles[id]) return;
+  localStorage.setItem(ME_KEY, id);
+  emit();
+}
+export function updateMe({ name, color }) {
+  const p = state.profiles[me()];
+  if (!p) return;
+  Object.assign(p, { name, color, updated: now() });
+  commit();
+}
 
-// ---- Elementos ----
+/* ---------------- Elementos ---------------- */
 export function saveItem(fields) {
   const prev = state.items[fields.id];
   const it = { ...prev, ...fields, updated: now() };
@@ -57,36 +89,54 @@ export const itemsOf = list => Object.values(state.items).filter(i => i.list ===
 
 export function react(id, emoji) {
   const it = state.items[id];
-  if (!it) return;
+  if (!it || !me()) return;
   const cur = it.reactions?.[me()];
   it.reactions = { ...it.reactions, [me()]: cur === emoji ? null : emoji };
   it.updated = now();
   commit();
 }
 
-// ---- Post-it ----
-export function setNote(slot, note) { state.notes[slot] = { ...note, updated: now() }; commit(); }
+/* ---------------- Post-it: cada persona escribe el suyo; solo se ve el de la otra ---------------- */
+export function setNote(text, color) { state.notes[me()] = { text, color, updated: now() }; commit(); }
 
-// ---- Listas ----
+/* ---------------- Listas ---------------- */
 export function addList(l) { const list = { id: uid(), ...l }; state.lists.push(list); commit(); return list; }
 
-// ---- Fusión (importar / Drive): gana lo más reciente por elemento ----
+/* ---------------- Fusión (importar / Drive): gana lo más reciente ---------------- */
+function fixColors() {
+  const ids = profileIds();
+  if (ids.length < 2) return;
+  const [a, b] = ids.map(i => state.profiles[i]);
+  if (a.color === b.color) b.color = COLORS.find(c => c !== a.color) || b.color;
+}
+
 export function mergeRemote(remote) {
   if (!remote || !remote.v) return;
+  for (const [id, p] of Object.entries(remote.profiles || {})) {
+    const mine = state.profiles[id];
+    if (!mine) { if (profileIds().length < 2) state.profiles[id] = p; }
+    else if ((p.updated || '') > (mine.updated || '')) state.profiles[id] = p;
+  }
+  fixColors();
   for (const [id, it] of Object.entries(remote.items || {})) {
     const mine = state.items[id];
     if (!mine || (it.updated || '') > (mine.updated || '')) state.items[id] = it;
   }
-  for (const slot of ['a', 'b']) {
-    const n = remote.notes?.[slot], m = state.notes[slot];
-    if (n && (!m || (n.updated || '') > (m.updated || ''))) state.notes[slot] = n;
+  for (const [id, n] of Object.entries(remote.notes || {})) {
+    const m = state.notes[id];
+    if (!m || (n.updated || '') > (m.updated || '')) state.notes[id] = n;
   }
   for (const l of remote.lists || []) if (!state.lists.some(x => x.id === l.id)) state.lists.push(l);
-  if (!state.profiles && remote.profiles) state.profiles = remote.profiles;
   commit();
 }
 
-// ---- Exportar ----
+// Borra todo lo de este teléfono (para empezar de cero)
+export function resetDevice() {
+  [KEY, ME_KEY, ...EXTRA_KEYS].forEach(k => localStorage.removeItem(k));
+  location.reload();
+}
+
+/* ---------------- Exportar ---------------- */
 export function download(filename, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: filename });
@@ -108,7 +158,8 @@ function flatten(obj, prefix = '', out = {}) {
 export function exportCSV(listId) {
   const list = state.lists.find(l => l.id === listId);
   const rows = itemsOf(listId).map(i => {
-    const f = flatten({ ...i, by: state.profiles?.[i.by]?.name || i.by });
+    const reactions = Object.fromEntries(Object.entries(i.reactions || {}).map(([id, e]) => [state.profiles[id]?.name || id, e]));
+    const f = flatten({ ...i, by: state.profiles?.[i.by]?.name || i.by, reactions });
     delete f.id; delete f.list; delete f.deleted;
     return f;
   });

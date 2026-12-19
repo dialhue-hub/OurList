@@ -9,10 +9,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const safeUrl = u => (/^https?:\/\//i.test(u || '') ? esc(u) : '#');
 const listById = id => S.state.lists.find(l => l.id === id);
 const T = l => TEMPLATES[l?.template] || TEMPLATES.generic;
-const prof = slot => S.state.profiles?.[slot] || { name: '?', color: '#999' };
-const SC = ['#D4A03C', '#4F7CAC', '#5E9C76'];
+const prof = id => S.state.profiles?.[id] || { name: '?', color: '#999' };
 const parseTags = s => [...new Set(String(s || '').split(',').map(x => x.trim()).filter(Boolean))];
-const dot = slot => `<span class="dot" style="background:${prof(slot).color}"></span>`;
+const av = id => `<span class="av" style="--c:${prof(id).color}" title="${esc(prof(id).name)}">${esc([...prof(id).name][0] || '?')}</span>`;
+const otherName = () => (S.other() ? prof(S.other()).name : 'la otra persona');
 
 function fmtDate(d) {
   if (!d) return '';
@@ -28,10 +28,12 @@ function ago(iso) {
 }
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('on');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2400);
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600);
 }
-const swatches = (name, sel) => `<div class="swatches">${COLORS.map(c =>
-  `<label><input type="radio" name="${name}" value="${c}" ${c === sel ? 'checked' : ''}><span style="--c:${c}"></span></label>`).join('')}</div>`;
+const swatches = (name, sel, taken = []) => `<div class="swatches">${COLORS.map(c => {
+  const off = taken.includes(c);
+  return `<label class="${off ? 'off' : ''}" title="${off ? 'Ya la usa la otra persona' : ''}"><input type="radio" name="${name}" value="${c}" ${c === sel ? 'checked' : ''} ${off ? 'disabled' : ''}><span style="--c:${c}"></span></label>`;
+}).join('')}</div>`;
 
 const ICON = {
   home: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -47,8 +49,7 @@ const root = $('#app');
 function render() {
   if (map) { map.remove(); map = null; }
   after = null;
-  if (!S.state.profiles) { root.innerHTML = setupView(); return; }
-  if (!S.me()) { root.innerHTML = pickMeView(); return; }
+  if (!S.me()) { root.innerHTML = S.isFull() ? recoveryView() : setupView(); return; }
 
   const lists = S.state.lists;
   if (ui.tab !== 'home' && ui.tab !== 'settings' && !listById(ui.tab)) ui.tab = 'home';
@@ -65,27 +66,29 @@ function render() {
   root.innerHTML = body + fab + `<nav class="tabs">${tabs.map(t =>
     `<button data-act="tab" data-tab="${t.id}" aria-current="${t.id === ui.tab}"><span class="ico" ${t.raw ? 'style="filter:none"' : ''}>${t.ico}</span><span class="lbl">${esc(t.lbl)}</span></button>`).join('')}</nav>`;
   if (after) after();
+  hydrate();
 }
 
-/* ============ bienvenida ============ */
+/* ============ registro de cada persona ============ */
 function setupView() {
+  const taken = S.takenColors();
+  const first = COLORS.find(c => !taken.includes(c));
   return `<form class="welcome" data-form="setup">
-    <div><h1>Un cuaderno<br>para dos.</h1><p>Planes por hacer, lugares por visitar y música para compartir.</p></div>
+    <div><div class="logo">Our List</div><h1>Hola.<br>¿Cómo te llamas?</h1>
+      <p>Planes, lugares y música para compartir de a dos.</p></div>
     <div class="card stack">
-      <div class="field"><label>Tu nombre</label><input name="na" required maxlength="24" autocomplete="given-name"></div>
-      ${swatches('ca', COLORS[0])}
+      <div class="field"><label>Tu nombre</label><input name="name" required maxlength="24" autocomplete="given-name" autofocus></div>
+      <div class="field"><label>Tu color</label>${swatches('color', first, taken)}</div>
     </div>
-    <div class="card stack">
-      <div class="field"><label>Su nombre</label><input name="nb" required maxlength="24"></div>
-      ${swatches('cb', COLORS[1])}
-    </div>
-    <button class="btn primary block">Empezar</button>
+    <button class="btn primary block">Entrar</button>
+    <p class="hint center">Se crea un identificador único para ti en este teléfono. Cuando la otra persona entre desde el suyo, quedarán vinculados.</p>
   </form>`;
 }
-function pickMeView() {
-  const p = S.state.profiles;
-  return `<div class="welcome"><div><h1>¿Quién eres?</h1><p>Se guarda solo en este teléfono.</p></div>
-    <div>${['a', 'b'].map(s => `<button class="bigpick" data-act="iam" data-slot="${s}">${dot(s)} Soy ${esc(p[s].name)}</button>`).join('')}</div></div>`;
+function recoveryView() {
+  const ids = S.profileIds();
+  return `<div class="welcome"><div><div class="logo">Our List</div><h1>Este cuaderno ya tiene dos personas</h1>
+    <p>Si ya estabas registrado y cambiaste de teléfono o borraste los datos, elige quién eres. Si no, necesitas que te inviten a otro cuaderno.</p></div>
+    <div>${ids.map(id => `<button class="bigpick" data-act="claim" data-id="${id}">${av(id)} Soy ${esc(prof(id).name)}</button>`).join('')}</div></div>`;
 }
 
 /* ============ inicio ============ */
@@ -93,55 +96,61 @@ function homeView() {
   const me = S.me(), ot = S.other();
   const h = new Date().getHours();
   const hello = h < 12 ? 'Buenos días' : h < 20 ? 'Buenas tardes' : 'Buenas noches';
-  const nOther = S.state.notes[ot], nMe = S.state.notes[me];
   const recent = Object.values(S.state.items).filter(i => !i.deleted)
     .sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 6);
   const canSurprise = S.state.lists.some(l => T(l).surprise);
+  const mine = S.state.notes[me];
+
+  let postit;
+  if (!ot) {
+    postit = `<div class="card invite"><div class="big">💌</div><h3>Aún estás tú solo/a por aquí</h3>
+      <p>Comparte el enlace para que la otra persona entre desde su teléfono. Sus notas aparecerán aquí.</p>
+      <button class="btn dark sm" data-act="invite">Compartir enlace</button></div>`;
+  } else {
+    const n = S.state.notes[ot];
+    postit = `<div class="postit solo ${n?.text ? '' : 'empty'}" style="--pc:${n?.color || NOTE_COLORS[0]}">
+      <span class="from">${av(ot)} De ${esc(prof(ot).name)}</span>
+      <span class="txt">${n?.text ? esc(n.text) : 'Aún no hay nada por aquí.'}</span>
+      ${n?.text ? `<span class="when">${ago(n.updated)}</span>` : ''}</div>`;
+  }
 
   return `<div class="head"><div><h1>${hello}, ${esc(prof(me).name)}</h1>
       <div class="sub">${new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })}</div></div></div>
-
-    <div class="postits">
-      <button class="postit ${nOther?.text ? '' : 'empty'}" style="--pc:${nOther?.color || NOTE_COLORS[0]}" data-act="note-read">
-        <span class="from">${dot(ot)} De ${esc(prof(ot).name)}</span>
-        <span class="txt">${nOther?.text ? esc(nOther.text) : 'Aún no hay nada por aquí.'}</span>
-        ${nOther?.text ? `<span class="when">${ago(nOther.updated)}</span>` : ''}
-      </button>
-      <button class="postit ${nMe?.text ? '' : 'empty'}" style="--pc:${nMe?.color || NOTE_COLORS[1]}" data-act="note-edit">
-        <span class="from">${dot(me)} Para ${esc(prof(ot).name)}</span>
-        <span class="txt">${nMe?.text ? esc(nMe.text) : 'Toca para dejarle una nota.'}</span>
-        ${nMe?.text ? `<span class="when">${ago(nMe.updated)} · toca para editar</span>` : ''}
-      </button>
-    </div>
-
-    ${canSurprise ? `<button class="bigpick" data-act="surprise" data-list="" style="margin-bottom:24px"><span style="font-size:30px">🎲</span> Sorpréndeme</button>` : ''}
-
-    <div class="section-title" style="margin-top:0">Lo último</div>
-    ${recent.length ? `<div class="list">${recent.map(i => itemCard(i, true)).join('')}</div>`
+    ${postit}
+    <button class="notebtn" data-act="note-edit">✏️ <span>${mine?.text ? 'Cambiar mi nota para ' : 'Dejarle una nota a '}${esc(otherName())}</span>${mine?.text ? '<small>pegada ✓</small>' : ''}</button>
+    ${canSurprise ? `<button class="bigpick surprise" data-act="surprise" data-list=""><span style="font-size:30px">🎲</span> Sorpréndeme</button>` : ''}
+    <div class="section-title">Lo último</div>
+    ${recent.length ? `<div class="list">${recent.map((i, n) => itemCard(i, n, true)).join('')}</div>`
       : `<div class="empty"><div class="big">🌱</div>Todo empieza con una primera idea.<br>Agrégala en una de tus listas.</div>`}`;
 }
 
-/* ============ listas ============ */
-function itemCard(it, showList) {
-  const list = listById(it.list), t = T(list);
-  const rx = Object.values(it.reactions || {}).filter(Boolean).join('');
-  const byLine = `<span class="by">${dot(it.by)} ${esc(prof(it.by).name)}${showList ? ' · ' + esc(list.icon + ' ' + list.name) : ''}</span>`;
+/* ============ tarjetas ============ */
+const rxPills = it => {
+  const r = Object.entries(it.reactions || {}).filter(([, e]) => e);
+  return r.length ? `<span class="rx">${r.map(([id, e]) => `<span title="${esc(prof(id).name)}">${e}</span>`).join('')}</span>` : '';
+};
+
+function itemCard(it, n = 0, showList = false) {
+  const list = listById(it.list), t = T(list), i = Math.min(n, 8);
+  const heard = t.song && it.status === t.statuses[1];
+  const foot = `<div class="foot">${av(it.by)}<span>${esc(prof(it.by).name)}${showList ? ' · ' + esc(list.icon + ' ' + list.name) : ''}</span>${heard ? '<span class="hd">✓ Escuchada</span>' : ''}${rxPills(it)}</div>`;
   if (t.song) {
-    return `<button class="card item" data-act="open" data-id="${it.id}">
-      ${it.cover ? `<img class="cover" src="${esc(it.cover)}" alt="" loading="lazy">` : `<div class="cover">🎵</div>`}
+    return `<button class="card c-song" data-act="open" data-id="${it.id}" style="--i:${i}">
+      ${it.cover ? `<img class="cv" src="${esc(it.cover)}" alt="">` : `<div class="cv ph">🎵</div>`}
       <div class="body"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.artist)}</div>
         ${it.notes ? `<div class="q">“${esc(it.notes)}”</div>` : ''}
-        <div class="meta">${byLine}${rx ? `<span class="rx">${rx}</span>` : ''}${it.status === t.statuses[1] ? '<span class="pill s2">Escuchada</span>' : ''}</div></div></button>`;
+        ${foot}</div></button>`;
   }
   const si = Math.max(0, t.statuses.indexOf(it.status));
-  return `<button class="card item" data-act="open" data-id="${it.id}">
-    <div class="cover">${t.place ? '📍' : esc(list.icon)}</div>
-    <div class="body"><div class="t">${esc(it.title)}</div>
-      ${it.place ? `<div class="s">${esc(it.place.name)}</div>` : it.notes ? `<div class="s">${esc(it.notes)}</div>` : ''}
-      <div class="meta"><span class="pill s${si}">${esc(it.status)}</span>
-        ${it.date ? `<span class="pill">📅 ${fmtDate(it.date)}</span>` : ''}
-        ${(it.tags || []).map(x => `<span class="pill tag">#${esc(x)}</span>`).join('')}
-        ${byLine}${rx ? `<span class="rx">${rx}</span>` : ''}</div></div></button>`;
+  const pid = it.place?.id ? `data-thumb="${esc(it.place.id)}"` : '';
+  return `<button class="card c-place" data-act="open" data-id="${it.id}" style="--i:${i}">
+    <div class="thumb" ${pid}><span>${t.place ? '📍' : esc(list.icon)}</span></div>
+    <div class="body">
+      <div class="line1"><span class="st s${si}">${esc(it.status)}</span>${it.date ? `<span class="dt">📅 ${fmtDate(it.date)}</span>` : ''}</div>
+      <div class="t">${esc(it.title)}</div>
+      ${it.place ? `<div class="s">${esc(it.place.name)}${it.place.address ? ' · ' + esc(it.place.address.split(',').slice(1, 3).join(',').trim()) : ''}</div>` : it.notes ? `<div class="s">${esc(it.notes)}</div>` : ''}
+      ${(it.tags || []).length ? `<div class="tg">${it.tags.map(x => `<span>#${esc(x)}</span>`).join('')}</div>` : ''}
+      ${foot}</div></button>`;
 }
 
 function listView(list) {
@@ -155,10 +164,17 @@ function listView(list) {
 
   let content;
   if (mode === 'map') {
-    content = `<div id="map"></div><p class="hint center" style="margin-top:10px">${items.filter(i => i.place).length} de ${items.length} con ubicación</p>`;
+    const withLoc = items.filter(i => Geo.hasCoords(i.place)).length;
+    content = `<div id="map"></div><p class="hint center" style="margin-top:10px">${withLoc} de ${items.length} con ubicación en el mapa</p>`;
     after = () => initMap(items);
   } else if (items.length) {
-    content = `<div class="list">${items.map(i => itemCard(i)).join('')}</div>`;
+    let n = 0;
+    content = t.statuses.map(s => {
+      const g = items.filter(i => i.status === s);
+      if (!g.length) return '';
+      return `<div class="group"><div class="group-title">${esc(s)} <span>${g.length}</span></div>
+        <div class="list">${g.map(i => itemCard(i, n++)).join('')}</div></div>`;
+    }).join('');
   } else {
     content = `<div class="empty"><div class="big">${esc(list.icon)}</div>${all.length ? 'Nada con estos filtros.' : 'Esta lista está vacía.<br>Toca + para agregar la primera.'}</div>`;
   }
@@ -177,6 +193,7 @@ function listView(list) {
     ${content}`;
 }
 
+const SC = ['#D4A03C', '#4F7CAC', '#5E9C76'];
 function initMap(items) {
   const el = $('#map'); if (!el) return;
   if (typeof L === 'undefined') { el.innerHTML = '<div class="empty">El mapa necesita conexión la primera vez.</div>'; return; }
@@ -184,7 +201,7 @@ function initMap(items) {
   L.control.zoom({ position: 'topright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
   const pts = [];
-  for (const i of items.filter(x => x.place && x.place.lat != null)) {
+  for (const i of items.filter(x => Geo.hasCoords(x.place))) {
     const t = T(listById(i.list)), c = SC[Math.max(0, t.statuses.indexOf(i.status)) % 3];
     L.marker([i.place.lat, i.place.lng], {
       icon: L.divIcon({ className: '', html: `<span class="pin" style="--c:${c}"></span>`, iconSize: [26, 26], iconAnchor: [13, 26], popupAnchor: [0, -26] })
@@ -195,6 +212,25 @@ function initMap(items) {
   setTimeout(() => map && map.invalidateSize(), 50);
 }
 
+/* ---- Fotos de lugares (Google Places): miniaturas y galería ---- */
+function hydrate() {
+  if (!Geo.hasGoogle()) return;
+  document.querySelectorAll('[data-thumb]:not([data-done])').forEach(el => {
+    el.dataset.done = 1;
+    Geo.placePhotos(el.dataset.thumb).then(ph => {
+      if (ph[0]) { el.style.backgroundImage = `url("${Geo.photoUrl(ph[0].n, 320)}")`; el.classList.add('has'); }
+    });
+  });
+  document.querySelectorAll('[data-gallery]:not([data-done])').forEach(el => {
+    el.dataset.done = 1;
+    Geo.placePhotos(el.dataset.gallery).then(ph => {
+      if (!ph.length) { el.remove(); return; }
+      el.innerHTML = `<div class="strip">${ph.map(p => `<img src="${esc(Geo.photoUrl(p.n, 800))}" alt="" loading="lazy">`).join('')}</div>
+        <div class="attr">Fotos de Google Maps${ph[0].by ? ' · ' + esc(ph[0].by) : ''}</div>`;
+    });
+  });
+}
+
 /* ============ hojas modales ============ */
 function openSheet(fn, live = false) { sheet = { fn, live }; paintSheet(); }
 function closeSheet() { sheet = null; $('#sheet-root').innerHTML = ''; }
@@ -203,6 +239,7 @@ function paintSheet() {
   if (!sheet) { r.innerHTML = ''; return; }
   r.innerHTML = `<div class="overlay"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${sheet.fn()}</div></div>`;
   $('.sheet', r).scrollTop = prev;
+  hydrate();
 }
 
 /* ---- detalle ---- */
@@ -212,21 +249,21 @@ function detailHTML(id) {
   const list = listById(it.list), t = T(list), me = S.me();
   const top = t.song
     ? `${it.cover ? `<img class="hero-cover" src="${esc(it.cover)}" alt="">` : ''}<div class="center" style="margin-bottom:14px"><h2 style="margin-bottom:2px">${esc(it.title)}</h2><div style="color:var(--mute)">${esc(it.artist)}</div></div>`
-    : `<h2 style="margin-bottom:6px">${esc(it.title)}</h2>${it.place ? `<div style="color:var(--mute);margin-bottom:14px">📍 ${esc(it.place.name)}</div>` : ''}`;
+    : `${it.place?.id ? `<div class="gallery" data-gallery="${esc(it.place.id)}"></div>` : ''}<h2 style="margin-bottom:6px">${esc(it.title)}</h2>${it.place ? `<div style="color:var(--mute);margin-bottom:14px">📍 ${esc(it.place.name)}${it.place.address ? '<br><span style="font-size:13px">' + esc(it.place.address) + '</span>' : ''}</div>` : ''}`;
   const links = [];
-  if (t.song) {
-    const L = Music.linksFor(it);
-    links.push(...L.map(l => `<a class="btn sm" href="${esc(l.url)}" target="_blank" rel="noopener">${l.name}${l.exact ? '' : ' 🔎'}</a>`));
+  if (t.song) links.push(...Music.linksFor(it).map(l => `<a class="btn sm" href="${esc(l.url)}" target="_blank" rel="noopener">${l.name}${l.exact ? '' : ' 🔎'}</a>`));
+  if (it.place) {
+    links.push(`<a class="btn sm" href="${esc(Geo.directionsUrl(it.place))}" target="_blank" rel="noopener">🧭 Cómo llegar</a>`);
+    links.push(`<a class="btn sm" href="${esc(Geo.viewUrl(it.place))}" target="_blank" rel="noopener">🗺️ Ver en Google Maps</a>`);
   }
-  if (it.place) links.push(`<a class="btn sm" href="${esc(Geo.directionsUrl(it.place))}" target="_blank" rel="noopener">🧭 Cómo llegar</a>`);
   if (it.link) links.push(`<a class="btn sm" href="${safeUrl(it.link)}" target="_blank" rel="noopener">🔗 Abrir enlace</a>`);
-  const reacted = ['a', 'b'].filter(s => it.reactions?.[s]).map(s => `<span>${dot(s)} ${esc(prof(s).name)} ${it.reactions[s]}</span>`).join('');
+  const reacted = S.profileIds().filter(s => it.reactions?.[s]).map(s => `<span>${av(s)} ${esc(prof(s).name)} ${it.reactions[s]}</span>`).join('');
 
   return `${top}
     <div class="stack">
       <div class="seg" style="align-self:center">${t.statuses.map(s => `<button data-act="status" data-id="${id}" data-v="${esc(s)}" aria-pressed="${it.status === s}">${esc(s)}</button>`).join('')}</div>
-      ${it.notes ? `<div class="quote">${esc(it.notes)}<small>${dot(it.by)} ${esc(prof(it.by).name)} · ${ago(it.created)}</small></div>`
-        : `<div class="by">${dot(it.by)} Agregado por ${esc(prof(it.by).name)} · ${ago(it.created)}</div>`}
+      ${it.notes ? `<div class="quote">${esc(it.notes)}<small>${av(it.by)} ${esc(prof(it.by).name)} · ${ago(it.created)}</small></div>`
+        : `<div class="by">${av(it.by)} Agregado por ${esc(prof(it.by).name)} · ${ago(it.created)}</div>`}
       ${(it.tags || []).length ? `<div class="meta" style="margin:0">${it.tags.map(x => `<span class="pill tag">#${esc(x)}</span>`).join('')}</div>` : ''}
       ${t.date ? `<div class="field"><label>${esc(t.dateLabel)}</label><input type="date" value="${esc(it.date || '')}" data-change="date" data-id="${id}"></div>` : ''}
       <div class="field"><label>Tu reacción</label>
@@ -266,8 +303,8 @@ function itemFormHTML(listId, id) {
   return `<h2>${id ? 'Editar' : esc(t.addLabel)}</h2>
     <form data-form="item" data-list="${listId}" data-id="${id || ''}" class="stack">
       <div class="field"><label>Título</label><input name="title" required value="${esc(it.title)}" placeholder="${t.place ? 'Ej. Desayuno en el mercado' : ''}"></div>
-      ${t.place ? `<div class="field"><label>Lugar</label>
-        <div class="row"><input id="pq" type="search" placeholder="Busca un lugar o dirección" autocomplete="off" enterkeyhint="search" data-enter="place-search">
+      ${t.place ? `<div class="field"><label>Lugar ${Geo.hasGoogle() ? '· Google Maps' : ''}</label>
+        <div class="row"><input id="pq" type="search" placeholder="Nombre, dirección o enlace de Google Maps" autocomplete="off" enterkeyhint="search" data-enter="place-search">
         <button class="btn dark sm" type="button" data-act="place-search">Buscar</button></div>
         <div id="presults" class="results"></div><div id="pchip">${placeChipHTML()}</div></div>` : ''}
       ${t.link ? `<div class="field"><label>Enlace (opcional)</label><input name="link" type="url" value="${esc(it.link)}" placeholder="https://"></div>` : ''}
@@ -278,7 +315,7 @@ function itemFormHTML(listId, id) {
     </form>`;
 }
 const previewHTML = () => draft.cover ? `<div class="preview"><img src="${esc(draft.cover)}" alt=""><div class="hint">Portada asignada ✓<br>Si no eliges una, la busco al guardar.</div></div>` : '';
-const placeChipHTML = () => draft.place ? `<div class="preview"><span style="font-size:22px">📍</span><div><b>${esc(draft.place.name)}</b><div class="hint">${esc((draft.place.address || '').slice(0, 90))}</div></div><button type="button" class="btn sm" data-act="place-clear" style="margin-left:auto">Quitar</button></div>` : '';
+const placeChipHTML = () => draft.place ? `<div class="preview"><span style="font-size:22px">📍</span><div><b>${esc(draft.place.name)}</b><div class="hint">${esc((draft.place.address || (Geo.hasCoords(draft.place) ? '' : 'Sin ubicación en el mapa')).slice(0, 90))}</div></div><button type="button" class="btn sm" data-act="place-clear" style="margin-left:auto">Quitar</button></div>` : '';
 
 /* ---- sorpréndeme ---- */
 function surpriseHTML() {
@@ -286,13 +323,14 @@ function surpriseHTML() {
   const pool = lists.flatMap(l => S.itemsOf(l.id).filter(i => i.status === T(l).statuses[0]));
   const tags = [...new Set(pool.flatMap(i => i.tags || []))].sort();
   const cand = pool.filter(i => !ui.sTag || (i.tags || []).includes(ui.sTag));
-  if (!cand.length) return `<h2>Sorpréndeme</h2><div class="empty"><div class="big">🎲</div>No hay nada pendiente${ui.sTag ? ' con esa etiqueta' : ''}.<br>Agrega más ideas primero.</div>${tags.length ? '' : ''}`;
-  let pick = cand.find(i => i.id === ui.pick) || cand[Math.floor(Math.random() * cand.length)];
+  if (!cand.length) return `<h2>Sorpréndeme</h2><div class="empty"><div class="big">🎲</div>No hay nada pendiente${ui.sTag ? ' con esa etiqueta' : ''}.<br>Agrega más ideas primero.</div>`;
+  const pick = cand.find(i => i.id === ui.pick) || cand[Math.floor(Math.random() * cand.length)];
   ui.pick = pick.id;
   const t = T(listById(pick.list));
   return `<h2>¿Qué tal esto?</h2><div class="stack">
     ${tags.length ? `<div class="chips" style="margin-top:0"><button class="chip" data-act="stag" data-v="" aria-pressed="${!ui.sTag}">Cualquiera</button>${tags.map(x => `<button class="chip" data-act="stag" data-v="${esc(x)}" aria-pressed="${ui.sTag === x}">#${esc(x)}</button>`).join('')}</div>` : ''}
-    <div class="card" style="text-align:center;padding:26px 18px"><div style="font-size:44px">${t.place ? '📍' : esc(listById(pick.list).icon)}</div>
+    <div class="card" style="text-align:center;padding:26px 18px">
+      ${pick.place?.id ? `<div class="gallery" data-gallery="${esc(pick.place.id)}"></div>` : `<div style="font-size:44px">${t.place ? '📍' : esc(listById(pick.list).icon)}</div>`}
       <h2 style="margin:8px 0 4px">${esc(pick.title)}</h2>${pick.place ? `<div style="color:var(--mute)">${esc(pick.place.name)}</div>` : ''}
       ${pick.notes ? `<div class="hint" style="margin-top:8px">${esc(pick.notes)}</div>` : ''}
       <div class="meta" style="justify-content:center">${(pick.tags || []).map(x => `<span class="pill tag">#${esc(x)}</span>`).join('')}</div></div>
@@ -304,9 +342,9 @@ function surpriseHTML() {
 /* ---- post-it ---- */
 function noteFormHTML() {
   const n = S.state.notes[S.me()] || {};
-  return `<h2>Nota para ${esc(prof(S.other()).name)}</h2>
+  return `<h2>Nota para ${esc(otherName())}</h2>
     <form data-form="note" class="stack">
-      <div class="field"><label>Lo que quieras decirle (puedes cambiarlo cuando quieras)</label><textarea name="text" maxlength="200" autofocus>${esc(n.text)}</textarea></div>
+      <div class="field"><label>Lo que quieras decirle. ${esc(otherName())} verá solo esta nota y puedes cambiarla cuando quieras.</label><textarea name="text" maxlength="200" autofocus>${esc(n.text)}</textarea></div>
       <div class="swatches">${NOTE_COLORS.map(c => `<label><input type="radio" name="color" value="${c}" ${c === (n.color || NOTE_COLORS[1]) ? 'checked' : ''}><span style="--c:${c}"></span></label>`).join('')}</div>
       <div class="row"><button class="btn primary grow" type="submit">Pegar nota</button>${n.text ? '<button class="btn danger" type="button" data-act="note-clear">Quitar</button>' : ''}</div>
     </form>`;
@@ -314,16 +352,22 @@ function noteFormHTML() {
 
 /* ============ ajustes ============ */
 function settingsView() {
-  const p = S.state.profiles, me = S.me();
+  const me = S.me(), ot = S.other();
   return `<div class="head"><div><h1>Ajustes</h1></div></div>
-    <div class="section-title" style="margin-top:0">Nosotros</div>
-    <form class="card stack" data-form="profiles">
-      ${['a', 'b'].map(s => `<div class="field"><label>${s === me ? 'Tú' : 'La otra persona'}</label>
-        <input name="n${s}" value="${esc(p[s].name)}" maxlength="24" required>${swatches('c' + s, p[s].color)}</div>`).join('')}
+    <div class="section-title" style="margin-top:0">Tu perfil</div>
+    <form class="card stack" data-form="profile">
+      <div class="field"><label>Tu nombre</label><input name="name" value="${esc(prof(me).name)}" maxlength="24" required></div>
+      <div class="field"><label>Tu color</label>${swatches('color', prof(me).color, S.takenColors())}</div>
       <button class="btn dark sm" style="align-self:flex-start">Guardar cambios</button>
     </form>
-    <div class="card" style="margin-top:12px"><div class="setting"><div>Este teléfono es de<small>${esc(prof(me).name)}</small></div>
-      <button class="btn sm" data-act="iam" data-slot="${S.other()}">Cambiar a ${esc(prof(S.other()).name)}</button></div></div>
+    <div class="card" style="margin-top:12px"><div class="setting">
+      <div>${ot ? `${av(ot)} Compartes con ${esc(prof(ot).name)}` : 'Todavía no se ha unido nadie'}
+        <small>${ot ? 'Cada quien tiene su propio perfil en su teléfono.' : 'Invita a la otra persona con el enlace.'}</small></div>
+      ${ot ? '' : '<button class="btn sm" data-act="invite">Invitar</button>'}</div></div>
+
+    <div class="section-title">Lugares</div>
+    <div class="card"><div class="setting"><div>${Geo.hasGoogle() ? '🗺️ Google Maps conectado' : '🗺️ Búsqueda básica (OpenStreetMap)'}
+      <small>${Geo.hasGoogle() ? 'Búsqueda de lugares y fotos de Google Maps.' : 'Sin fotos y con menos lugares. Con una clave de Google Maps se activan las fotos.'}</small></div></div></div>
 
     <div class="section-title">Sincronización</div>
     <div class="card"><div class="setting"><div>☁️ Google Drive<small>Todavía no conectado. Tus datos se guardan en este teléfono y funcionan sin conexión.</small></div></div></div>
@@ -336,7 +380,12 @@ function settingsView() {
     <div class="section-title">Respaldo</div>
     <div class="card"><div class="setting"><div>Exportar todo<small>Archivo JSON con todo el cuaderno</small></div><button class="btn sm" data-act="export-json">JSON</button></div>
       <div class="setting"><div>Importar<small>Une un respaldo con lo que ya tienes</small></div>
-      <label class="btn sm" style="cursor:pointer">Elegir<input type="file" accept="application/json,.json" data-change="import" hidden></label></div></div>`;
+      <label class="btn sm" style="cursor:pointer">Elegir<input type="file" accept="application/json,.json" data-change="import" hidden></label></div></div>
+
+    <div class="section-title">Zona delicada</div>
+    <div class="card"><div class="setting"><div>Borrar los datos de este teléfono<small>Empieza de cero aquí. Lo que ya esté en Drive no se borra.</small></div>
+      <button class="btn sm danger" data-act="reset">Borrar</button></div></div>
+    <p class="hint center" style="margin-top:16px">Our List${S.IS_TEST ? ' · versión de pruebas' : ''}</p>`;
 }
 
 function newListHTML() {
@@ -348,9 +397,18 @@ function newListHTML() {
 }
 
 /* ============ acciones (clics) ============ */
+const placeResultsHTML = (res, q, note = '') => `
+  ${res.map((r, i) => `<button type="button" class="result" data-act="place-pick" data-i="${i}"><div class="ph" style="display:grid;place-items:center">📍</div>
+    <div><div class="t">${esc(r.name)}</div><div class="s">${esc((r.address || '').slice(0, 90))}</div></div>
+    <span class="src">${r.source === 'google' ? 'Google' : r.source === 'osm' ? 'OSM' : ''}</span></button>`).join('')}
+  ${note ? `<div class="hint center">${esc(note)}</div>` : ''}
+  <div class="notfound">${res.length ? '¿No es el que buscas?' : 'No encontré ese lugar.'}
+    <a href="${esc(Geo.searchOnMapsUrl(q))}" target="_blank" rel="noopener">Buscarlo en Google Maps ↗</a> y pega aquí su enlace largo,
+    o <button type="button" data-act="place-textonly">usar solo el nombre</button>.</div>`;
+
 const acts = {
   tab: el => { ui.tab = el.dataset.tab; render(); scrollTo(0, 0); },
-  iam: el => { S.setMe(el.dataset.slot); ui.tab = 'home'; },
+  claim: el => { S.claim(el.dataset.id); ui.tab = 'home'; },
   mode: el => { ui.mode[el.dataset.list] = el.dataset.m; render(); },
   fstatus: el => { ui.status[el.dataset.list] = el.dataset.v; render(); },
   ftag: el => { const l = el.dataset.list; ui.tag[l] = ui.tag[l] === el.dataset.v ? '' : el.dataset.v; render(); },
@@ -360,11 +418,19 @@ const acts = {
   delete: el => { if (confirm('¿Eliminar este elemento?')) { S.removeItem(el.dataset.id); closeSheet(); toast('Eliminado'); } },
   status: el => S.saveItem({ id: el.dataset.id, status: el.dataset.v }),
   react: el => S.react(el.dataset.id, el.dataset.e),
+  invite: async () => {
+    const url = location.origin + location.pathname;
+    if (navigator.share) { try { await navigator.share({ title: 'Our List', text: 'Entra a nuestra lista:', url }); return; } catch { return; } }
+    try { await navigator.clipboard.writeText(url); toast('Enlace copiado'); } catch { prompt('Copia este enlace:', url); }
+  },
+  reset: () => {
+    if (confirm('Se borrarán todos los datos de ESTE teléfono (perfil, listas, notas). ¿Continuar?') && confirm('Última confirmación: ¿borrar y empezar de cero?')) S.resetDevice();
+  },
   'tag-suggest': el => {
     const inp = $('input[name=tags]'), cur = parseTags(inp.value), t = el.dataset.tag;
     inp.value = (cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]).join(', ');
   },
-  'song-search': async el => {
+  'song-search': async () => {
     const q = $('#q').value.trim(), box = $('#results'); if (!q) return;
     box.innerHTML = '<div class="hint center"><span class="spin">⏳</span> Buscando…</div>';
     try {
@@ -391,16 +457,24 @@ const acts = {
   },
   'place-search': async () => {
     const q = $('#pq').value.trim(), box = $('#presults'); if (!q) return;
+    const link = Geo.parseMapsLink(q);
+    if (link) {
+      if (link.error) { box.innerHTML = `<div class="hint center">${esc(link.error)}</div>`; return; }
+      draft.results = [link.place]; acts['place-pick']({ dataset: { i: 0 } }); return;
+    }
     box.innerHTML = '<div class="hint center"><span class="spin">⏳</span> Buscando…</div>';
     try {
-      const res = await Geo.searchPlaces(q); draft.results = res;
-      box.innerHTML = res.length ? res.map((r, i) => `<button type="button" class="result" data-act="place-pick" data-i="${i}"><div class="ph" style="display:grid;place-items:center">📍</div>
-        <div><div class="t">${esc(r.name)}</div><div class="s">${esc(r.address.slice(0, 80))}</div></div></button>`).join('')
-        : '<div class="hint center">Sin resultados. Prueba con otra dirección.</div>';
-    } catch { box.innerHTML = '<div class="hint center">No pude buscar (¿sin conexión?).</div>'; }
+      const res = await Geo.searchPlaces(q); draft.results = res; draft.q = q;
+      box.innerHTML = placeResultsHTML(res, q, Geo.warning());
+    } catch { draft.results = []; draft.q = q; box.innerHTML = placeResultsHTML([], q, 'No pude buscar (¿sin conexión?).'); }
   },
   'place-pick': el => {
     draft.place = draft.results[+el.dataset.i];
+    $('#presults').innerHTML = ''; $('#pchip').innerHTML = placeChipHTML();
+    const f = $('form[data-form=item]'); if (!f.title.value.trim()) f.title.value = draft.place.name;
+  },
+  'place-textonly': () => {
+    draft.place = { name: draft.q || $('#pq').value.trim(), address: '', lat: null, lng: null, source: 'manual' };
     $('#presults').innerHTML = ''; $('#pchip').innerHTML = placeChipHTML();
     const f = $('form[data-form=item]'); if (!f.title.value.trim()) f.title.value = draft.place.name;
   },
@@ -412,11 +486,10 @@ const acts = {
     const it = S.state.items[el.dataset.id], t = T(listById(it.list));
     S.saveItem({ id: it.id, status: t.statuses[1] || it.status }); closeSheet(); toast('¡A planearlo! 🎉');
   },
-  'note-read': () => { if (!S.state.notes[S.other()]?.text) toast('Aún no te ha dejado nada'); },
   'note-edit': () => openSheet(noteFormHTML),
-  'note-clear': () => { S.setNote(S.me(), { text: '', color: NOTE_COLORS[1] }); closeSheet(); },
+  'note-clear': () => { S.setNote('', NOTE_COLORS[1]); closeSheet(); },
   'new-list': () => openSheet(newListHTML),
-  'export-json': () => { S.download(`cuaderno-${new Date().toISOString().slice(0, 10)}.json`, S.exportJSON(), 'application/json'); toast('Respaldo descargado'); },
+  'export-json': () => { S.download(`our-list-${new Date().toISOString().slice(0, 10)}.json`, S.exportJSON(), 'application/json'); toast('Respaldo descargado'); },
   'export-csv': el => { const { name, csv } = S.exportCSV(el.dataset.list); S.download(name, csv, 'text/csv;charset=utf-8'); toast('CSV descargado'); }
 };
 
@@ -425,6 +498,13 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (el && acts[el.dataset.act]) { e.preventDefault(); acts[el.dataset.act](el, e); }
 });
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (img.tagName === 'IMG' && img.classList.contains('cv')) {
+    const ph = Object.assign(document.createElement('div'), { className: 'cv ph', textContent: '🎵' });
+    img.replaceWith(ph);
+  }
+}, true);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && sheet) closeSheet();
   if (e.key === 'Enter' && e.target.dataset?.enter) { e.preventDefault(); acts[e.target.dataset.enter](e.target); }
@@ -446,17 +526,16 @@ document.addEventListener('change', async e => {
 const forms = {
   setup: f => {
     const d = Object.fromEntries(new FormData(f));
-    S.setProfiles({ a: { name: d.na.trim(), color: d.ca }, b: { name: d.nb.trim(), color: d.cb } });
-    S.setMe('a');
+    try { S.register({ name: d.name.trim(), color: d.color }); ui.tab = 'home'; }
+    catch { toast('Este cuaderno ya tiene dos personas'); render(); }
   },
-  profiles: f => {
+  profile: f => {
     const d = Object.fromEntries(new FormData(f));
-    S.setProfiles({ a: { name: d.na.trim(), color: d.ca }, b: { name: d.nb.trim(), color: d.cb } });
-    toast('Guardado ✓');
+    S.updateMe({ name: d.name.trim(), color: d.color }); toast('Guardado ✓');
   },
   note: f => {
     const d = Object.fromEntries(new FormData(f));
-    S.setNote(S.me(), { text: d.text.trim(), color: d.color }); closeSheet(); toast('Nota pegada 📌');
+    S.setNote(d.text.trim(), d.color); closeSheet(); toast('Nota pegada 📌');
   },
   newlist: f => {
     const d = Object.fromEntries(new FormData(f));
@@ -481,7 +560,7 @@ const forms = {
     if (t.place) base.place = draft.place || null;
     if (t.date) base.date = d.date || '';
     if (t.link) base.link = (d.link || '').trim();
-    const it = id ? S.saveItem({ id, ...base }) : S.newItem(listId, { ...base, status: t.statuses[0] });
+    if (id) S.saveItem({ id, ...base }); else S.newItem(listId, { ...base, status: t.statuses[0] });
     closeSheet(); toast('Guardado ✓');
   }
 };

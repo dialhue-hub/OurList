@@ -34,6 +34,6 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 
 ## Flujo de trabajo: pruebas → real
 - `origin` = https://github.com/dialhue-hub/OurList (la que usan ellos dos) → https://dialhue-hub.github.io/OurList/
-- `test` = https://github.com/dialhue-hub/OurList-test (solo pruebas) → https://dialhue-hub.github.io/OurList-test/
+- `test` = https://github.com/dialhue-hub/OurListTest (solo pruebas) → https://dialhue-hub.github.io/OurListTest/
 - Se trabaja en la rama `dev` y se sube a `test` (`git push test dev:main`). Cuando se aprueba: `git checkout main && git merge dev && git push origin main`.
 - La versión de pruebas se detecta por la ruta (contiene "test") o por localhost: usa otras claves de datos, otro caché, ícono azul, nombre "Our List (pruebas)" y franja de aviso. Todas las páginas de `*.github.io` comparten el almacenamiento del navegador, por eso la separación va en el código.

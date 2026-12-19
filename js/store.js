@@ -2,8 +2,11 @@
 // La sincronización con Google Drive se enganchará a `subscribe` + `mergeRemote`.
 import { DEFAULT_LISTS } from './templates.js';
 
-const KEY = 'cuaderno.v1';
-const ME_KEY = 'cuaderno.me';
+// Entorno: la versión de pruebas (repo OurList-test o localhost) usa claves propias,
+// porque todas las páginas de *.github.io comparten el mismo almacenamiento del navegador.
+export const IS_TEST = /test/i.test(location.pathname) || ['localhost', '127.0.0.1'].includes(location.hostname);
+const KEY = IS_TEST ? 'ourlist.test.v1' : 'cuaderno.v1';
+const ME_KEY = IS_TEST ? 'ourlist.test.me' : 'cuaderno.me';
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const now = () => new Date().toISOString();

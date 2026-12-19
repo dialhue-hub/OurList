@@ -1,9 +1,11 @@
 // Service worker: la app funciona sin conexión.
-const VERSION = 'ourlist-v1';
+const PREFIX = 'ourlist:' + self.registration.scope + ':';
+const VERSION = PREFIX + 'v1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
   'js/app.js', 'js/store.js', 'js/templates.js', 'js/music.js', 'js/places.js',
-  'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
+  'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'icons/test-192.png', 'icons/test-512.png', 'icons/test-apple.png'
 ];
 const CDN = ['unpkg.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'mzstatic.com', 'tile.openstreetmap.org'];
 
@@ -13,7 +15,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+    caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== VERSION).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

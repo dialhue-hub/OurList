@@ -490,6 +490,23 @@ document.addEventListener('submit', e => {
   e.preventDefault(); forms[f.dataset.form]?.(f);
 });
 
+/* ============ versión de pruebas ============ */
+async function applyTestEnv() {
+  if (!S.IS_TEST) return;
+  document.title = 'Our List · pruebas';
+  document.body.classList.add('is-test');
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', 'OL pruebas');
+  const abs = p => new URL(p, location.href).href;
+  document.querySelector('link[rel=icon]')?.setAttribute('href', abs('icons/test-192.png'));
+  document.querySelector('link[rel=apple-touch-icon]')?.setAttribute('href', abs('icons/test-apple.png'));
+  try {
+    const m = await (await fetch('manifest.webmanifest')).json();
+    Object.assign(m, { name: 'Our List (pruebas)', short_name: 'OL pruebas', start_url: abs('./'), scope: abs('./'), theme_color: '#3D5A80',
+      icons: [{ src: abs('icons/test-192.png'), sizes: '192x192', type: 'image/png' }, { src: abs('icons/test-512.png'), sizes: '512x512', type: 'image/png' }] });
+    document.querySelector('link[rel=manifest]').href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
+  } catch {}
+}
+
 /* ============ arranque ============ */
 S.subscribe(() => {
   render();
@@ -500,4 +517,5 @@ window.addEventListener('online', () => toast('De vuelta en línea'));
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+applyTestEnv();
 render();
